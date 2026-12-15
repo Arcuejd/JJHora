@@ -108,8 +108,12 @@ def paragraphs(rows):
             buf = ''
         if not buf:
             start = a
-        if buf and text and buf[-1].isascii() and text[0].isascii() and text[0] not in '.,!?;:':
-            buf += ' '
+        if buf and text and text[0] not in '。，、！？：；.,!?;:':
+            if buf[-1].isascii() and text[0].isascii():
+                buf += ' '
+            elif buf[-1].isalnum() and text[0].isalnum():
+                # Preserve phrase boundaries without guessing missing punctuation.
+                buf += ' '
         buf += text
         last = b
     if buf:

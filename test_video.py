@@ -122,6 +122,51 @@ class VideoTests(unittest.TestCase):
             self.assertEqual(len(rows),2)
             self.assertEqual(model.transcribe.call_count,2)
 
+    def test_multiblock_resume(self):
+        model = Mock()
+        model.transcribe.return_value = ([Mock(start=.5,end=2,text='音频')],None)
+        job = {'model':'small','language':'zh','cpu':True}
+        with patch.object(worker,'ffmpeg'),patch.object(worker,'media_length',return_value=590), patch.object(worker,'get_model',return_value=(model,'CPU',[])),patch.object(worker,'decode') as decode:
+            decode.side_effect = [range(290*16000),range(290*16000),InterruptedError()]
+            with self.assertRaises(InterruptedError):
+                worker.recognize(job,'fake',self.temp,False,Mock())
+            self.assertEqual(len(list(self.temp.glob('block*.json'))),2)
+            decode.side_effect = [range(10*16000)]
+            rows = worker.recognize(job,'fake',self.temp,False,Mock())
+            self.assertEqual(decode.call_args.args[-1],580*16000)
+            self.assertEqual([r[0] for r in rows],[.5,290.5,580.5])
+
+    def test_restore_missing_spec(self):
+        with patch.object(tasks,'DATA',self.temp/'db'):
+            pool = tasks.Tasks()
+            self.addCleanup(pool.db.close)
+            key = pool.add('BV1xx411c7mD','zh','small',True,False)
+            path = tasks.DATA/key/'job.json'
+            original = tx.read(path)
+            path.unlink()
+            self.assertEqual(pool.spec(key),original)
+            self.assertEqual(tx.read(path),original)
+
+    def test_repair_retry(self):
+        with patch.object(tasks,'DATA',self.temp/'db'):
+            pool = tasks.Tasks()
+            self.addCleanup(pool.db.close)
+            key = pool.add('BV1xx411c7mD','zh','small',True,False)
+            pool.update(key,state='失败')
+            with patch.object(pool,'spawn') as spawn:
+                pool.install(repair_key=key)
+                pool.events.put({'exit':0})
+                pool.tick()
+                self.assertEqual(pool.active,key)
+                self.assertEqual(spawn.call_count,2)
+
+    def test_dll_detection(self):
+        with patch.dict(worker.os.environ,{'PATH':str(self.temp),'PATHEXT':'.EXE;.COM'}):
+            self.assertFalse(worker.cuda_available())
+            for name in ('cublas64_12.dll','cudnn64_9.dll'):
+                (self.temp/name).touch()
+            self.assertTrue(worker.cuda_available())
+
     def test_subprocess_queue(self):
         path = self.temp / '带 空格的字幕.srt'
         path.write_text(SRT,encoding='utf-8')

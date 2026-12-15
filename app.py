@@ -205,13 +205,23 @@ class Window:
             btn.config(state='normal' if row else 'disabled')
         self.view.config(text='阅读文本' if done else '查看详情')
         self.action.config(text={'已完成':'复制全文','已暂停':'继续','失败':'重试'}.get(state,'暂停'))
+        if self.needs_install(row):
+            self.action.config(text='安装并重试')
         self.progress['value'] = row['progress'] if row else 0
         detail = (row['detail'] or '等待处理') if row else '本地处理，原始音视频不会上传到语音识别服务。'
         self.note.config(text=detail[:56]+('…' if len(detail)>56 else ''),fg='#b84b39' if state=='失败' else MUTED)
 
+    def needs_install(self, row):
+        return bool(row and row['state']=='失败' and not self.ready and
+                    any(key in row['detail'] for key in ('组件','yt-dlp','FFmpeg')))
+
     def toggle(self):
         row = self.current()
         if not row:
+            return
+        if self.needs_install(row):
+            self.open_setup()
+            self.install(False, repair_key=row['id'])
             return
         if row['state']=='已完成':
             text = (Path(row['output'])/'transcript.txt').read_text(encoding='utf-8')
@@ -279,7 +289,10 @@ class Window:
             button(bar,'打开文件夹',lambda:os.startfile(folder)).pack(side='right')
             show((folder/'transcript.txt').read_text(encoding='utf-8'))
         else:
-            job = read(DATA/r['id']/'job.json')
+            job = self.tasks.spec(r['id'])
+            if not job:
+                show(f"{r['title']}\n\n{r['detail']}\n\n找不到原任务信息，请重新添加视频。")
+                return
             show(f"{r['title']}\n{job['source']}\n\n{r['detail']}\n\n模型　{job['model']}    语言　{job['language']}\n\n任务记录　{DATA/r['id']}")
 
     def open_setup(self):
@@ -302,14 +315,14 @@ class Window:
         self.install_note = label(win,self.tasks.last_install or '安装期间请保持联网，完成后可直接重试原任务。',9,MUTED,wraplength=510,justify='left')
         self.install_note.pack(anchor='w')
 
-    def install(self, gpu, model=None):
+    def install(self, gpu, model=None, repair_key=None):
         if self.tasks.proc:
             messagebox.showinfo('正在处理','请先暂停当前任务，或等待安装完成。',parent=self.setup)
             return
         if (gpu or model) and not self.ready:
             messagebox.showinfo('安装顺序','请先安装基础组件。',parent=self.setup)
             return
-        self.tasks.install(gpu, model)
+        self.tasks.install(gpu, model, repair_key)
         self.install_note.config(text=self.tasks.last_install)
 
     def tick(self):

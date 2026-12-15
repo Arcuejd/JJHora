@@ -74,6 +74,13 @@ def gpu_libs():
     return handles
 
 
+def cuda_available():
+    # shutil.which normally checks PATHEXT, which excludes DLLs on Windows.
+    paths = [Path(d.strip('"')) for d in os.environ.get('PATH', '').split(os.pathsep) if d]
+    return all(any((folder / name).is_file() for folder in paths)
+               for name in ('cublas64_12.dll', 'cudnn64_9.dll'))
+
+
 def get_model(size, cpu, notify=True):
     os.environ.setdefault('HF_HUB_DISABLE_SYMLINKS_WARNING', '1')
     os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
@@ -85,7 +92,7 @@ def get_model(size, cpu, notify=True):
     except ImportError as e:
         raise RuntimeError('语音组件未就绪，请使用「安装组件」。' + str(e))
     device = 'cpu'
-    if not cpu and (os.name != 'nt' or (shutil.which('cublas64_12.dll') and shutil.which('cudnn64_9.dll'))):
+    if not cpu and (os.name != 'nt' or cuda_available()):
         try:
             if ct.get_cuda_device_count():
                 device = 'cuda'
@@ -94,8 +101,15 @@ def get_model(size, cpu, notify=True):
     name = 'GPU' if device == 'cuda' else 'CPU'
     if notify:
         emit(device=name)
-        report(f'正在加载 {size} · {name}，首次使用需下载模型', 19)
+        report(f'正在加载 {size} · {name}', 19)
     manual = ROOT / 'models' / size
+    if size == 'small' and not (manual/'model.bin').is_file():
+        cache = ROOT/'models/cache/models--Systran--faster-whisper-small/snapshots'
+        if not any(cache.glob('*/model.bin')):
+            from model_setup import prepare_small
+            if notify:
+                report('首次下载 small 模型 · 约 486 MB', 19)
+            prepare_small()
     local = (manual / 'model.bin').is_file()
     model = WhisperModel(str(manual) if local else size, device=device,
                          compute_type='int8_float16' if device == 'cuda' else 'int8',
@@ -136,7 +150,7 @@ def recognize(job, path, work, force_cpu, report_fn=report):
                 if duration:
                     report_fn(f'{device} · 第 {index+1} 段  {stamp(b)} / {stamp(duration)}',
                               20 + min(77, 77*b/duration))
-        save(checkpoint, dict(start=cursor, end=cursor+len(audio), rows=block))
+        save(work/f'block-{index:06}.json', dict(start=cursor, end=cursor+len(audio), rows=block))
         rows.extend(block)
         index += 1
         cursor += len(audio)

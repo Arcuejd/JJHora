@@ -79,7 +79,8 @@ def online(job, work, report):
             title, rows, lang = public_sub(url, wanted)
             if rows:
                 return title, url, rows, 'B 站字幕 · ' + lang, None
-        raise RuntimeError('没有可直接读取的字幕或已选强制识别。请先安装转录组件。')
+        reason = '已选择强制语音识别' if job['force'] else '当前没有可直接读取的字幕'
+        raise RuntimeError(f'{reason}。缺少 yt-dlp，点击「安装并重试」以获取音轨。')
     class Log:
         def debug(self, msg): pass
         def warning(self, msg): pass
@@ -89,7 +90,7 @@ def online(job, work, report):
         if length and d.get('status') == 'downloading':
             percent = min(100, int(d.get('downloaded_bytes', 0)*100/length))
             report(f'下载独立音轨  {percent}%', 5 + percent * .12)
-    opts = dict(noplaylist=True, quiet=True, logger=Log(), socket_timeout=20, retries=3,
+    opts = dict(noplaylist=True, quiet=True, logger=Log(), socket_timeout=45, retries=3,
                 outtmpl=str(work / 'audio.%(ext)s'), progress_hooks=[progress],
                 fixup='never', format='bestaudio', windowsfilenames=True)
     if not job['force']:

@@ -15,7 +15,8 @@ def install(gpu):
         subprocess.check_call([sys.executable, '-m', 'venv', '.venv'])
     env = dict(os.environ, PYTHONUTF8='1', PIP_DISABLE_PIP_VERSION_CHECK='1',
                PIP_NO_INPUT='1', PIP_PROGRESS_BAR='off')
-    cmd = [str(PY), '-m', 'pip', 'install', '--upgrade', '--timeout', '25',
+    cmd = [str(PY), '-m', 'pip', 'install', '--upgrade', '--timeout', '100',
+           '--only-binary=:all:',
            '--retries', '1', '-r', 'gpu.txt' if gpu else 'requirements.txt']
     code = subprocess.call(cmd, env=env)
     if code:
