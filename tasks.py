@@ -15,7 +15,7 @@ from transcript import ROOT, read, save, source_url, safe_name
 DATA = ROOT/'data'
 VENV = ROOT/'.venv/Scripts/python.exe'
 OUTPUT = ROOT/'output'
-CACHE_FILE = re.compile(r'worker\.log|(?:job|audio|translation|block-\d{6})\.json(?:\.tmp)?|'
+CACHE_FILE = re.compile(r'worker\.log|(?:job|audio|translation|hunyuan|block-\d{6})\.json(?:\.tmp)?|'
                         r'audio\.(?:m4a|mp4|webm|aac|opus|ogg|flac|mp3)(?:\.part|\.ytdl)?')
 EXPORT_FILE = re.compile(r'transcript\.(?:txt|md|srt|json)(?:\.tmp)?')
 
@@ -183,7 +183,7 @@ class Tasks:
         if self.proc:
             return
         options = ['--model', model] if model else (['--gpu'] if gpu else [])
-        self.spawn(['install.py'] + options, DATA/'install.log', True)
+        self.spawn(['hy_setup.py'] if model=='hunyuan' else ['install.py'] + options, DATA/'install.log', True)
         self.repair_key = repair_key
         self.installing = True
         self.last_install = '正在安装，请保持网络连接…'

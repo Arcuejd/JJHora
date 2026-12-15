@@ -54,6 +54,8 @@ class TranslationTests(unittest.TestCase):
             errors=[]
             root.report_callback_exception=lambda *args:errors.append(args)
             win=reader.Reader(root,path,path)
+            win.engine.current(0)
+            win.switch()
             def wait(ready):
                 until=time.time()+25
                 while time.time()<until:

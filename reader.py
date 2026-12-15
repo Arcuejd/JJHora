@@ -10,6 +10,7 @@ from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
 
 from controls import button,label,BG,WHITE,INK,FONT,MUTED,TEAL,NAVY
+import hunyuan as hy
 from lexicon import lookup, short_term, SOURCES
 from transcript import read, save, paragraphs, stamp, jump
 from translation import Translator, direction, cache_id, DIRECTIONS, NAMES
@@ -22,7 +23,11 @@ WORKER = None
 def translate_loop():
     engines = {}
     while True:
-        priority,_,reply,cancel,index,text,lang = JOBS.get()
+        try:
+            priority,_,reply,cancel,index,text,lang,context,large = JOBS.get(timeout=300)
+        except queue.Empty:
+            hy.model.close()
+            continue
         try:
             if cancel.is_set():
                 continue
@@ -35,6 +40,10 @@ def translate_loop():
                     source = NAMES[lang]+' · 词典未就绪，使用本地翻译'
                 if answer:
                     source = SOURCES[lang][2]
+            if not answer and context is not None:
+                hy.model.prefer_cpu=not large
+                source=NAMES[lang]+' · '+hy.ENGINE
+                answer=hy.model.translate(text,lang,context,cancel.is_set)
             if not answer:
                 if lang not in engines:
                     engines[lang] = Translator(lang)
@@ -51,12 +60,12 @@ def translate_loop():
             JOBS.task_done()
 
 
-def enqueue(priority,reply,cancel,index,text,lang):
+def enqueue(priority,reply,cancel,index,text,lang,context=None,large=False):
     global WORKER
     if WORKER is None or not WORKER.is_alive():
         WORKER = threading.Thread(target=translate_loop,daemon=True)
         WORKER.start()
-    JOBS.put((priority,next(COUNTER),reply,cancel,index,text,lang))
+    JOBS.put((priority,next(COUNTER),reply,cancel,index,text,lang,context,large))
 
 
 def export_text(title, url, lines, answers, original=True):
@@ -79,7 +88,10 @@ class Reader:
         self.title=doc['title']
         self.url=doc.get('url','')
         self.lines=list(paragraphs((s['start'],s['end'],s['text']) for s in doc['segments']))
-        self.cache_file=self.work/'translation.json'
+        self.contexts=[hy.context_for(self.title,self.lines[i-1][1] if i else '')
+                       for i in range(len(self.lines))]
+        self.use_hy=hy.ready() and ((self.work/'hunyuan.json').exists() or not (self.work/'translation.json').exists())
+        self.cache_file=self.work/('hunyuan.json' if self.use_hy else 'translation.json')
         try:
             self.cache=read(self.cache_file)
             if not isinstance(self.cache,dict):
@@ -108,6 +120,10 @@ class Reader:
         self.mode.current(0)
         self.mode.pack(side='left',padx=(0,8))
         self.mode.bind('<<ComboboxSelected>>',self.switch)
+        self.engine=ttk.Combobox(bar,values=[hy.QUICK,hy.ENGINE],state='readonly',width=10,font=(FONT,10))
+        self.engine.current(int(self.use_hy))
+        self.engine.pack(side='left',padx=(0,8))
+        self.engine.bind('<<ComboboxSelected>>',self.switch)
         self.full=button(bar,'全文翻译',self.all_or_stop,True)
         self.full.config(disabledforeground='#dafff8')
         self.full.pack(side='left')
@@ -171,10 +187,22 @@ class Reader:
             b.config(state='normal' if count else 'disabled')
 
     def switch(self,event=None):
+        if self.engine.current() and not hy.ready():
+            self.engine.current(int(self.use_hy))
+            messagebox.showinfo('混元精译','请先从主窗口「安装组件」中安装混元精译。',parent=self.win)
+            return
         self.stop()
         if self.lookup_cancel:
             self.lookup_cancel.set()
         self.panel.pack_forget()
+        self.use_hy=bool(self.engine.current())
+        self.cache_file=self.work/('hunyuan.json' if self.use_hy else 'translation.json')
+        try:
+            self.cache=read(self.cache_file)
+            if not isinstance(self.cache,dict):
+                self.cache={}
+        except (OSError,ValueError):
+            self.cache={}
         self.render()
 
     def link(self,tag,callback):
@@ -188,7 +216,8 @@ class Reader:
         old=a.yview()[0]
         mode=DIRECTIONS[self.mode.get()]
         self.langs=[direction(t,mode) for _,t in self.lines]
-        self.keys=[cache_id(t,d) for (_,t),d in zip(self.lines,self.langs)]
+        self.keys=[hy.key(t,d,c) if self.use_hy else cache_id(t,d)
+                   for (_,t),d,c in zip(self.lines,self.langs,self.contexts)]
         a.config(state='normal')
         a.delete('1.0','end')
         view=self.view.current()
@@ -267,6 +296,7 @@ class Reader:
         if self.view.current() in (1,3):
             self.view.current(0)
             self.render()
+        self.large=len(indices)>=60
         self.pending=indices
         self.batch=threading.Event()
         self.next_item()
@@ -279,8 +309,14 @@ class Reader:
             self.busy_index=i
             self.repaint(i)
             lang=self.langs[i]
-            self.update_status(f'第 {i+1} 段 · '+NAMES[lang])
-            enqueue(1,self.events,self.batch,i,self.lines[i][1],lang)
+            hint=f'第 {i+1} 段 · '+NAMES[lang]
+            if self.use_hy:
+                if hy.model.loaded:
+                    hint=hy.model.device+' · '+hint
+                else:
+                    hint='混元启动中，首次约 1–2 分钟' if self.large else '正在加载混元…'
+            self.update_status(hint)
+            enqueue(1,self.events,self.batch,i,self.lines[i][1],lang,self.contexts[i] if self.use_hy else None,self.large)
             return
         self.batch=None
         self.update_status('已保存')
@@ -339,7 +375,11 @@ class Reader:
         lang=direction(text,DIRECTIONS[self.mode.get()])
         self.query=text
         self.display('正在查询…',NAMES[lang],False)
-        enqueue(0,self.events,self.lookup_cancel,None,text,lang)
+        context=None
+        if self.use_hy:
+            index=next((n for n in range(len(self.lines)) if self.area.compare(x,'<',f'm{n}')),0)
+            context=self.contexts[index] if self.view.current()!=3 else hy.context_for(self.title)
+        enqueue(0,self.events,self.lookup_cancel,None,text,lang,context)
 
     def display(self,result,source,ready=True):
         self.panel.pack(side='bottom',fill='x',before=self.area.frame,padx=20,pady=(0,12))
@@ -392,7 +432,7 @@ class Reader:
         ext='.md' if original else '.txt'
         name='bilingual' if original else 'translation'
         path=filedialog.asksaveasfilename(parent=self.win,initialdir=str(self.folder),
-            initialfile=name+'-'+DIRECTIONS[self.mode.get()]+ext,defaultextension=ext,
+            initialfile=name+('-hunyuan-' if self.use_hy else '-')+DIRECTIONS[self.mode.get()]+ext,defaultextension=ext,
             filetypes=[('Markdown' if original else '文本','*'+ext)])
         if not path:
             return

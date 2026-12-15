@@ -356,7 +356,7 @@ class Window:
             return
         self.setup = win = tk.Toplevel(self.root,bg=WHITE,padx=25,pady=20)
         win.title('本地转录环境')
-        win.geometry('570x428')
+        win.geometry('570x505')
         label(win,'安装转录组件',14,INK,True).pack(anchor='w')
         label(win,'只安装到本项目目录。请先安装基础组件，GPU 加速可选。',10,MUTED).pack(anchor='w',pady=(8,12))
         label(win,'基础组件包含 yt-dlp、FFmpeg 和 Faster-Whisper。\n首次识别时下载所选模型，small 约 500 MB。',10,INK,justify='left').pack(anchor='w')
@@ -367,6 +367,8 @@ class Window:
         button(actions,'预下载并检查 '+size,lambda:self.install(False,size)).pack(side='left',padx=10)
         label(win,'GTX 1650 可选装 CUDA 12 运行库，需额外下载约 1 GB。\n自动模式下，GPU 不可用时会尝试 CPU。',10,INK,justify='left').pack(anchor='w')
         button(win,'安装 GPU 加速',lambda:self.install(True)).pack(anchor='w',pady=10)
+        label(win,'混元 1.8B 精译 · 约 1.4 GB，建议先装 GPU 加速。',10,INK).pack(anchor='w')
+        button(win,'安装 / 校验混元精译',lambda:self.install(False,'hunyuan')).pack(anchor='w',pady=(6,10))
         self.install_note = label(win,self.tasks.last_install or '安装期间请保持联网，完成后可直接重试原任务。',9,MUTED,wraplength=510,justify='left')
         self.install_note.pack(anchor='w')
 
