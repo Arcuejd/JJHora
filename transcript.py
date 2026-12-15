@@ -10,6 +10,9 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 ROOT = Path(__file__).resolve().parent
 SUBS = {'.srt', '.vtt', '.json', '.bcc'}
 BV = r'BV[0-9a-zA-Z]{10}'
+YOUTUBE = 'https://www.youtube.com/watch?v='
+DOUYIN = 'https://www.douyin.com/video/'
+DY_SHORT = 'https://v.douyin.com/'
 STAMP = r'(?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3}'
 
 
@@ -17,18 +20,41 @@ def source_url(value):
     value = value.strip().strip('"')
     if re.fullmatch(BV, value, re.I):
         return 'https://www.bilibili.com/video/BV' + value[2:] + '?p=1'
-    link = re.search(r'https?://[^\s，。】<>]+', value, re.I)
+    link = re.search(r'''https?://[^\s，。！、；】）《》<>"'一-鿿]+''', value, re.I)
     if not link:
         if Path(value).is_file():
             return str(Path(value).resolve())
-        raise ValueError('请填入 B 站视频链接、BV 号或已有的本地文件。')
-    u = urlsplit(link.group())
+        raise ValueError('请粘贴 B 站、抖音、YouTube 视频链接或 BV 号，也可选择本地文件。')
+    u = urlsplit(link.group().rstrip('.,;!)]'))
+    if not u.hostname or u.netloc.lower() != u.hostname:
+        raise ValueError('请使用平台原始视频地址。')
+    params = parse_qs(u.query)
+    if u.hostname in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com',
+                      'youtu.be','www.youtu.be','www.youtube-nocookie.com'):
+        if u.hostname in ('youtu.be','www.youtu.be'):
+            vid = u.path.strip('/')
+        elif u.path.rstrip('/') == '/watch':
+            vid = params.get('v', [''])[0]
+        else:
+            match = re.fullmatch(r'/(?:shorts|embed|live)/([\w-]+)/?', u.path)
+            vid = match[1] if match else ''
+        if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid):
+            raise ValueError('请粘贴单条 YouTube 视频或 Shorts 链接，不支持频道和播放列表。')
+        return YOUTUBE + vid
+    if u.hostname == 'v.douyin.com' and re.fullmatch(r'/[A-Za-z0-9_-]+/?', u.path):
+        return DY_SHORT + u.path.strip('/') + '/'
+    if u.hostname in ('douyin.com','www.douyin.com','m.douyin.com','iesdouyin.com','www.iesdouyin.com'):
+        match = re.fullmatch(r'/(?:share/)?video/([0-9]+)/?', u.path)
+        vid = match[1] if match else params.get('modal_id', [''])[0]
+        if not re.fullmatch(r'[0-9]{10,22}', vid):
+            raise ValueError('请打开一条抖音视频后复制链接，或直接粘贴分享文案。')
+        return DOUYIN + vid
     if u.hostname == 'b23.tv' and re.fullmatch(r'/[a-zA-Z0-9]+/?', u.path):
         return 'https://b23.tv' + u.path
     match = re.fullmatch(r'/video/(' + BV + r'|av\d+)/?', u.path, re.I)
     if u.hostname not in ('bilibili.com', 'www.bilibili.com', 'm.bilibili.com') or not match:
-        raise ValueError('请使用 bilibili.com/video/ 视频地址、BV 号或 b23.tv 短链接。')
-    part = parse_qs(u.query).get('p', ['1'])[0]
+        raise ValueError('请使用 B 站、抖音或 YouTube 的单条视频链接。')
+    part = params.get('p', ['1'])[0]
     if not part.isdigit() or not 1 <= int(part) <= 100000:
         raise ValueError('链接的分 P 编号不正确。')
     return 'https://www.bilibili.com/video/' + match[1] + '?p=' + str(int(part))
@@ -121,6 +147,8 @@ def paragraphs(rows):
 
 
 def jump(url, time):
+    if url.startswith(DOUYIN):
+        return url
     return url + ('&' if '?' in url else '?') + urlencode({'t': int(time)})
 
 

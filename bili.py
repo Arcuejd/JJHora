@@ -13,7 +13,7 @@ def canonical(url):
     if url.startswith('https://b23.tv/'):
         with net.urlopen(net.Request(url, headers=HEAD), timeout=18) as response:
             url = source_url(response.geturl())
-        if url.startswith('https://b23.tv/'):
+        if not url.startswith('https://www.bilibili.com/video/'):
             raise ValueError('短链接解析失败，请粘贴浏览器地址栏中的完整视频地址。')
     return source_url(url)
 

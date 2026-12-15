@@ -12,7 +12,7 @@ from tkinter.scrolledtext import ScrolledText
 from controls import button,label,BG,WHITE,INK,FONT,MUTED,TEAL,NAVY
 import hunyuan as hy
 from lexicon import lookup, short_term, SOURCES
-from transcript import read, save, paragraphs, stamp, jump
+from transcript import read, save, paragraphs, stamp, jump, DOUYIN, YOUTUBE
 from translation import Translator, direction, cache_id, DIRECTIONS, NAMES
 
 JOBS = queue.PriorityQueue()
@@ -226,7 +226,7 @@ class Reader:
         else:
             for i,(time,text) in enumerate(self.lines):
                 a.insert('end',stamp(time),('time','control',f'time{i}'))
-                if self.url.startswith('https://www.bilibili.com/video/'):
+                if self.url.startswith(('https://www.bilibili.com/video/', YOUTUBE, DOUYIN)):
                     self.link(f'time{i}',lambda t=time:webbrowser.open(jump(self.url,t)))
                 a.insert('end','    ','control')
                 self.link(f'go{i}',lambda n=i:self.one(n))

@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from bili import online
+from video_sites import online
 from transcript import ROOT, SUBS, read, save, load_sub, seconds, stamp, safe_name, export
 
 RATE = 16000

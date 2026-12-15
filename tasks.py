@@ -10,7 +10,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from transcript import ROOT, read, save, source_url, safe_name
+from transcript import ROOT, read, save, source_url, safe_name, DOUYIN, DY_SHORT, YOUTUBE
 
 DATA = ROOT/'data'
 VENV = ROOT/'.venv/Scripts/python.exe'
@@ -142,6 +142,10 @@ class Tasks:
         key = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         job = dict(id=key, source=source, language=language, model=model, force=force, cpu=cpu)
         title = source.split('/')[-1] if source.startswith('https://') else Path(source).stem
+        if source.startswith(YOUTUBE):
+            title = 'YouTube · ' + source[len(YOUTUBE):]
+        elif source.startswith((DOUYIN, DY_SHORT)):
+            title = '抖音 · ' + source.rstrip('/').split('/')[-1]
         if not source.startswith('https://'):
             s = Path(source).stat()
             job['fingerprint'] = [s.st_size, s.st_mtime_ns]
@@ -183,6 +187,8 @@ class Tasks:
         if self.proc:
             return
         options = ['--model', model] if model else (['--gpu'] if gpu else [])
+        if model == 'douyin':
+            options = ['--douyin']
         self.spawn(['hy_setup.py'] if model=='hunyuan' else ['install.py'] + options, DATA/'install.log', True)
         self.repair_key = repair_key
         self.installing = True

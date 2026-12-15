@@ -30,6 +30,14 @@ def install(gpu):
 
 
 if __name__ == '__main__':
+    if '--douyin' in sys.argv:
+        env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(ROOT/'.venv/pw'),
+                   PIP_DISABLE_PIP_VERSION_CHECK='1', PIP_NO_INPUT='1', PYTHONUTF8='1')
+        print('正在安装抖音公开播放页组件…', flush=True)
+        subprocess.check_call([str(PY), '-m', 'pip', 'install', '--only-binary=:all:',
+                               '--upgrade', 'playwright>=1.51,<2'], env=env)
+        sys.exit(subprocess.call([str(PY), '-m', 'playwright', 'install', 'chromium',
+                                  '--only-shell', '--no-progress'], env=env))
     if '--model' in sys.argv:
         from worker import get_model
         size = sys.argv[sys.argv.index('--model')+1]
