@@ -104,11 +104,14 @@ class Window:
         label(mid,'任务记录',13,INK,True).pack(side='left')
         self.count = label(mid,'',9,MUTED)
         self.count.pack(side='left',padx=12)
-        label(mid,'双击查看文字或任务详情',9,MUTED).pack(side='right')
+        self.remove = button(mid,'删除…',self.delete_selected)
+        self.remove.config(fg='#ac352e',bg='#fbe7e5',activebackground='#fad4d0',pady=4)
+        self.remove.pack(side='right',padx=(10,0))
+        label(mid,'双击查看详情 · Ctrl / Shift 多选',9,MUTED).pack(side='right')
         history = tk.Frame(body,bg=WHITE)
         history.pack(fill='both',expand=True)
         self.tree = tree = ttk.Treeview(history,columns=('name','time','state','pct'),
-                                        show='headings',selectmode='browse',height=4)
+                                        show='headings',selectmode='extended',height=4)
         for k, title, w in [('name','视频 / 文件',410),('time','添加时间',145),('state','状态',100),('pct','进度',85)]:
             tree.heading(k,text=title,anchor='w')
             tree.column(k,width=w,stretch=(k=='name'),anchor='w')
@@ -121,6 +124,7 @@ class Window:
         tree.tag_configure('失败',foreground='#b84b39')
         tree.bind('<<TreeviewSelect>>',lambda e:self.details())
         tree.bind('<Double-1>',lambda e:self.preview())
+        tree.bind('<Delete>',lambda e:self.delete_selected())
         footer = tk.Frame(body,bg=WHITE,padx=18,pady=13)
         footer.pack(fill='x',pady=(2,0))
         self.progress = ttk.Progressbar(footer,maximum=100,style='Horizontal.TProgressbar')
@@ -173,10 +177,13 @@ class Window:
 
     def current(self):
         selected = self.tree.selection()
-        return self.tasks.row(selected[0]) if selected else None
+        return self.tasks.row(selected[0]) if len(selected)==1 else None
 
     def refresh(self, key=None):
         rows = self.tasks.rows()
+        stale = set(self.tree.get_children()) - {r['id'] for r in rows}
+        if stale:
+            self.tree.delete(*stale)
         for index, r in enumerate(rows):
             k = r['id']
             values = (r['title'],f'{k[4:6]}-{k[6:8]}  {k[9:11]}:{k[11:13]}:{k[13:15]}',
@@ -199,6 +206,9 @@ class Window:
 
     def details(self):
         row = self.current()
+        selected = self.tree.selection()
+        self.remove.config(state='normal' if selected else 'disabled',
+                           text=f'删除所选 ({len(selected)})' if len(selected)>1 else '删除…')
         state = row['state'] if row else ''
         done = state=='已完成'
         for btn in (self.action,self.open,self.view):
@@ -209,7 +219,79 @@ class Window:
             self.action.config(text='安装并重试')
         self.progress['value'] = row['progress'] if row else 0
         detail = (row['detail'] or '等待处理') if row else '本地处理，原始音视频不会上传到语音识别服务。'
+        if len(selected)>1:
+            detail = f'已选 {len(selected)} 项，可批量删除。单击一条记录可查看详情。'
         self.note.config(text=detail[:56]+('…' if len(detail)>56 else ''),fg='#b84b39' if state=='失败' else MUTED)
+
+    def delete_selected(self):
+        keys = self.tree.selection()
+        if not keys:
+            return
+        try:
+            self.tasks.deletion_plan(keys,'record')
+        except ValueError as err:
+            messagebox.showinfo('无法删除',str(err),parent=self.root)
+            return
+        win = tk.Toplevel(self.root,bg=WHITE,padx=22,pady=18)
+        win.title('删除任务')
+        win.transient(self.root)
+        win.resizable(False,False)
+        label(win,f'删除 {len(keys)} 条任务记录',14,INK,True).pack(anchor='w')
+        items = tk.Listbox(win, height=min(4,len(keys)), width=59, font=(FONT,10),
+                           bg=BG,fg=MUTED,bd=0,highlightthickness=0,exportselection=False)
+        for key in keys:
+            row = self.tasks.row(key)
+            items.insert('end', f"  {key[4:6]}-{key[6:8]}  {key[9:11]}:{key[11:13]}:{key[13:15]}    {row['title']}")
+        items.pack(fill='x',pady=12)
+        mode = tk.StringVar(win,'record')
+        approved = []
+        note = label(win,'',9,MUTED,justify='left',wraplength=470,anchor='w',height=3)
+        actions = tk.Frame(win,bg=WHITE)
+        def confirm():
+            try:
+                self.tasks.delete(keys,mode.get(),approved)
+            except (OSError, ValueError) as err:
+                messagebox.showerror('删除未完成',f'{err}\n记录仍保留，请检查任务文件后重试。',parent=win)
+                win.destroy()
+                return
+            win.destroy()
+            self.refresh()
+        accept = button(actions,'移除记录',confirm)
+        accept.config(bg='#ac352e',fg=WHITE,activebackground='#90251f',activeforeground=WHITE)
+        accept.pack(side='right')
+        cancel = button(actions,'取消',win.destroy)
+        cancel.pack(side='right',padx=10)
+        def changed():
+            nonlocal approved
+            try:
+                approved = self.tasks.deletion_plan(keys,mode.get())
+            except (ValueError, OSError) as err:
+                note.config(text=str(err),fg='#ac352e')
+                accept.config(state='disabled')
+                return
+            accept.config(state='normal',text='确认永久删除' if approved else '移除记录')
+            if approved:
+                size = sum(f[1] for f in approved)
+                amount = f'{size/1024:.1f} KB' if size<1048576 else f'{size/1048576:.1f} MB'
+                note.config(text=f'将永久删除 {len(approved)} 个文件（{amount}），不经过回收站。\n保留原始音视频、导入的字幕和其他文件。',fg='#ac352e')
+            else:
+                note.config(text='只移除任务记录，所有文件保留。移除后无法从任务列表继续该任务。',fg=MUTED)
+        for value,title in [('record','仅移除记录，保留所有文件'),
+                            ('cache','移除记录并删除任务缓存，保留导出文件'),
+                            ('all','移除记录并删除任务缓存和导出文件（TXT、MD、SRT、JSON）')]:
+            tk.Radiobutton(win,text=title,variable=mode,value=value,command=changed,
+                           font=(FONT,10),bg=WHITE,fg=INK,activebackground=WHITE,
+                           anchor='w',pady=4).pack(fill='x')
+        note.pack(fill='x',pady=(7,6))
+        actions.pack(fill='x')
+        win.bind('<Escape>',lambda e:win.destroy())
+        changed()
+        win.update_idletasks()
+        x = self.root.winfo_rootx()+(self.root.winfo_width()-win.winfo_width())//2
+        y = self.root.winfo_rooty()+(self.root.winfo_height()-win.winfo_height())//2
+        win.geometry(f'+{max(x,0)}+{max(y,0)}')
+        win.grab_set()
+        cancel.focus_set()
 
     def needs_install(self, row):
         return bool(row and row['state']=='失败' and not self.ready and

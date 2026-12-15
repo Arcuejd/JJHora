@@ -203,6 +203,84 @@ class VideoTests(unittest.TestCase):
                 folder.rmdir()
 
 
+class DeleteTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        env = patch.multiple(tasks, DATA=self.root/'data', OUTPUT=self.root/'output')
+        env.start()
+        self.addCleanup(env.stop)
+        self.pool = tasks.Tasks()
+        self.addCleanup(self.pool.db.close)
+        self.source = self.root/'source.srt'
+        self.source.write_text(SRT, encoding='utf8')
+
+    def job(self):
+        key = self.pool.add(str(self.source),'zh','small',False,False)
+        work = tasks.DATA/key
+        (work/'block-000000.json').write_text('{}')
+        out = tasks.OUTPUT/(key+'_source')
+        tx.export(out,'source','',tx.parse(SRT),'local')
+        self.pool.update(key,state='已完成',output=str(out))
+        return key,work,out
+
+    def remove(self, keys, mode):
+        self.pool.delete(keys,mode,self.pool.deletion_plan(keys,mode))
+
+    def test_record_only(self):
+        key,work,out = self.job()
+        self.remove([key],'record')
+        self.assertIsNone(self.pool.row(key))
+        self.assertEqual(self.pool.db.execute('SELECT count(*) FROM job_specs').fetchone()[0],0)
+        self.assertTrue((work/'job.json').exists())
+        self.assertTrue((out/'transcript.md').exists())
+
+    def test_cache_only(self):
+        key,work,out = self.job()
+        (work/'audio.m4a.part').write_bytes(b'partial')
+        self.remove([key],'cache')
+        self.assertFalse(work.exists())
+        self.assertEqual(len(list(out.iterdir())),4)
+        self.assertTrue(self.source.exists())
+
+    def test_batch_protect_inputs_and_notes(self):
+        a,wa,oa = self.job()
+        b,wb,ob = self.job()
+        notes = oa/'notes.txt'
+        notes.write_text('personal notes')
+        other = self.pool.add(str(oa/'transcript.srt'),'zh','small',False,False)
+        self.remove([a,b],'all')
+        self.assertTrue(notes.exists())
+        self.assertTrue((oa/'transcript.srt').exists())
+        self.assertFalse((oa/'transcript.txt').exists())
+        self.assertFalse(any(x.exists() for x in (wa,wb,ob)))
+        self.assertEqual([row['id'] for row in self.pool.rows()],[other])
+        self.assertTrue(self.source.exists())
+
+    def test_protect_active_and_repair(self):
+        a,wa,oa = self.job()
+        b,wb,ob = self.job()
+        for field in ('active','repair_key'):
+            setattr(self.pool,field,b)
+            with self.assertRaises(ValueError):
+                self.remove([a,b],'all')
+            setattr(self.pool,field,None)
+        self.assertTrue(all(x.exists() for x in (wa,oa,wb,ob)))
+
+    def test_changed_selection_or_file(self):
+        key,work,out = self.job()
+        plan = self.pool.deletion_plan([key],'all')
+        (out/'transcript.txt').write_text('changed')
+        with self.assertRaises(ValueError):
+            self.pool.delete([key],'all',plan)
+        self.pool.update(key,output=str(self.root))
+        with self.assertRaises(ValueError):
+            self.remove([key],'all')
+        self.assertTrue((work/'job.json').exists())
+        self.assertTrue((out/'transcript.txt').exists())
+
+
 if __name__=='__main__':
     unittest.main()
 

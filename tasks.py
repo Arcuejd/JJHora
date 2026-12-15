@@ -2,16 +2,42 @@
 import json
 import os
 import queue
+import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from transcript import ROOT, read, save, source_url
+from transcript import ROOT, read, save, source_url, safe_name
 
 DATA = ROOT/'data'
 VENV = ROOT/'.venv/Scripts/python.exe'
+OUTPUT = ROOT/'output'
+CACHE_FILE = re.compile(r'worker\.log|(?:job|audio|block-\d{6})\.json(?:\.tmp)?|'
+                        r'audio\.(?:m4a|mp4|webm|aac|opus|ogg|flac|mp3)(?:\.part|\.ytdl)?')
+EXPORT_FILE = re.compile(r'transcript\.(?:txt|md|srt|json)(?:\.tmp)?')
+
+
+def owned_files(base, folder, pattern, protected):
+    """Only regular files directly inside the expected task folder are eligible."""
+    if not folder.exists():
+        return []
+    if folder.parent != base or folder.resolve() != base.resolve()/folder.name:
+        raise ValueError('任务路径异常，已停止清理。')
+    for entry in (base, folder):
+        info = entry.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError('任务目录是链接或已移动，已停止清理。')
+    result = []
+    for file in folder.iterdir():
+        if not pattern.fullmatch(file.name) or file in protected:
+            continue
+        info = file.lstat()
+        if stat.S_ISREG(info.st_mode) and not getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            result.append((file, info.st_size, info.st_mtime_ns, info.st_ino))
+    return sorted(result)
 
 
 def python():
@@ -48,6 +74,47 @@ class Tasks:
 
     def row(self, key):
         return self.db.execute('SELECT * FROM jobs WHERE id=?', (key,)).fetchone()
+
+    def deletion_plan(self, keys, mode):
+        if mode not in ('record','cache','all') or not keys:
+            raise ValueError('请先选择要删除的任务。')
+        files = []
+        protected = set()
+        if mode != 'record':
+            for (spec,) in self.db.execute('SELECT spec FROM job_specs'):
+                source = json.loads(spec)['source']
+                if not source.startswith('https://'):
+                    protected.add(Path(source))
+        for key in dict.fromkeys(keys):
+            row = self.row(key)
+            if not row or not re.fullmatch(r'\d{8}-\d{6}-\d{6}', key):
+                raise ValueError('任务已变更，请重新选择。')
+            if key in (self.active, self.repair_key) or row['state']=='处理中':
+                raise ValueError('选中项包含正在处理或修复的任务，请先暂停任务或等待修复完成。')
+            if mode == 'record':
+                continue
+            files.extend(owned_files(DATA, DATA/key, CACHE_FILE, protected))
+            if mode == 'all' and row['output']:
+                expected = OUTPUT/(key+'_'+safe_name(row['title']))
+                if Path(row['output']) != expected:
+                    raise ValueError('导出位置与任务不匹配，请检查文件夹。')
+                files.extend(owned_files(OUTPUT, expected, EXPORT_FILE, protected))
+        return files
+
+    def delete(self, keys, mode, approved):
+        files = self.deletion_plan(keys, mode)
+        if files != approved:
+            raise ValueError('任务文件已发生变化，请重新确认删除范围。')
+        for path, *_ in files:
+            path.unlink(missing_ok=True)
+        for folder in {f[0].parent for f in files}:
+            try:
+                folder.rmdir()  # Leave folders with any unrecognized or protected files intact.
+            except OSError:
+                pass
+        with self.db:
+            self.db.executemany('DELETE FROM job_specs WHERE id=?', [(k,) for k in keys])
+            self.db.executemany('DELETE FROM jobs WHERE id=?', [(k,) for k in keys])
 
     def remember(self, job):
         self.db.execute('INSERT OR IGNORE INTO job_specs VALUES (?,?)',
