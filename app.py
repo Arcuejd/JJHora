@@ -1,5 +1,6 @@
 """Windows desktop client. Only the standard library is required to launch."""
 import os
+import brand
 import tkinter as tk
 import traceback
 from pathlib import Path
@@ -7,7 +8,7 @@ from tkinter import ttk, filedialog, messagebox
 from transcript import ROOT
 from tasks import DATA, Tasks, VENV
 
-from controls import NAVY, BG, TEAL, INK, MUTED, WHITE, LIGHT, FONT, label, button
+from controls import Timeline, NAVY, BG, TEAL, INK, MUTED, WHITE, LIGHT, FONT, label, button
 from reader import Reader
 
 LANG = {'自动检测':'auto', '中文':'zh', '英语':'en'}
@@ -19,7 +20,9 @@ class Window:
         self.files = []
         self.setup = None
         self.readers = {}
-        root.title('声笺  ·  Video to Text')
+        root.title(brand.NAME + '  ·  视频转录与双语阅读')
+        brand.set_icons(root)
+        root.bind('<F1>',lambda event:brand.about(root))
         root.geometry('1040x728')
         root.minsize(920,660)
         root.configure(bg=BG)
@@ -27,34 +30,37 @@ class Window:
         root.report_callback_exception = self.show_error
         style = ttk.Style()
         style.theme_use('clam')
-        style.configure('Treeview', font=(FONT,10), foreground=INK, rowheight=37,
-                        fieldbackground=WHITE, borderwidth=0, background=WHITE)
-        style.configure('Treeview.Heading', font=(FONT,9,'bold'), background='#f3f7fa',
+        style.configure('Treeview', font=(FONT,10), foreground=INK, rowheight=42,
+                        fieldbackground=WHITE, borderwidth=0, background=WHITE,
+                        bordercolor=WHITE, lightcolor=WHITE, darkcolor=WHITE, relief='flat')
+        style.configure('Treeview.Heading', font=(FONT,9,'bold'), background='#F7FAFC',
                         foreground=MUTED, padding=(6,8), relief='flat')
-        style.map('Treeview', background=[('selected','#dff3f0')], foreground=[('selected','#075e58')])
-        style.configure('TCombobox', padding=5, bordercolor='#c6d4df', arrowsize=13)
+        style.map('Treeview', background=[('selected','#DDF5F2')], foreground=[('selected','#065D59')])
+        style.configure('TCombobox', padding=6, bordercolor='#CCD9E4', arrowsize=13,
+                        lightcolor=WHITE, darkcolor=WHITE, background=WHITE, arrowcolor=MUTED)
         style.map('TCombobox', fieldbackground=[('readonly',WHITE)], foreground=[('readonly',INK)])
-        style.configure('Horizontal.TProgressbar', background='#0eaa94', troughcolor=LIGHT,
-                        borderwidth=0, lightcolor='#0eaa94', darkcolor='#0eaa94')
+        style.configure('Vertical.TScrollbar', troughcolor='#F7FAFC', background='#DCE7EF',
+                        bordercolor=WHITE, arrowcolor=MUTED, lightcolor=WHITE, darkcolor=WHITE,
+                        gripcount=0, arrowsize=11)
         top = tk.Frame(root, bg=NAVY)
         top.pack(fill='x')
-        logo = tk.Canvas(top, width=44, height=42, bg=NAVY, highlightthickness=0)
-        logo.pack(side='left', padx=(25,10), pady=14)
-        for i,h in enumerate((8,20,32,15,25,9)):
-            logo.create_line(5+i*7,21-h/2,5+i*7,21+h/2,fill='#61e4ca',width=4,capstyle='round')
-        label(top, '声笺', 17, WHITE, True).pack(side='left')
-        label(top,'VIDEO  TO  TEXT', 10, '#9ebbd6', True).pack(side='left', padx=14)
+        brand.logo(top,command=lambda:brand.about(root)).pack(side='left',padx=(25,19),pady=14)
+        tk.Frame(top, width=1, height=24, bg='#34516B').pack(side='left')
+        label(top,brand.MOTTO,10,'#C7D7E8').pack(side='left',padx=17)
         button(top,'安装组件',self.open_setup,dark=True).pack(side='right',padx=(8,26))
         button(top,'打开输出目录',self.output,dark=True).pack(side='right')
         self.health = label(top,'',9,'#88e3ce')
         self.health.pack(side='right',padx=15)
         self.check()
         body = tk.Frame(root,bg=BG)
-        body.pack(fill='both', expand=True, padx=26, pady=(18,12))
+        body.pack(fill='both', expand=True, padx=26, pady=(20,16))
         card = tk.Frame(body,bg=WHITE,padx=22,pady=17)
         card.pack(fill='x')
-        label(card,'新建转录',14,INK,True).pack(anchor='w')
-        label(card,'粘贴 B 站、抖音或 YouTube 链接，支持 BV 号和抖音分享文案。也可批量选择本地音视频和字幕。',10,MUTED).pack(anchor='w',pady=(3,12))
+        titlebar = tk.Frame(card,bg=WHITE)
+        titlebar.pack(fill='x')
+        label(titlebar,'新建转录',14,INK,True).pack(side='left')
+        label(titlebar,'B 站    /    抖音    /    YouTube    /    本地文件',10,MUTED).pack(side='right')
+        label(card,'粘贴视频链接、BV 号或抖音分享文案，也可批量选择本地音视频和字幕。',10,MUTED).pack(anchor='w',pady=(3,12))
         row = tk.Frame(card,bg=WHITE)
         row.pack(fill='x')
         self.add_button = button(row,'开始转换',self.submit,True)
@@ -62,11 +68,13 @@ class Window:
         button(row,'选择文件',self.choose).pack(side='right',padx=(10,0))
         edge = tk.Frame(row,bg='#c3d2df',padx=1,pady=1)
         edge.pack(fill='both',expand=True)
-        edge.configure(bg='#f8fafc', highlightthickness=1, highlightbackground='#c3d2df',padx=8)
-        self.entry = tk.Entry(edge,relief='flat',bd=0,bg='#f8fafc',fg=INK,font=(FONT,11),
+        edge.configure(bg=WHITE, highlightthickness=1, highlightcolor=TEAL,highlightbackground='#BECEDB',padx=10)
+        self.entry = tk.Entry(edge,relief='flat',bd=0,bg=WHITE,fg=INK,font=(FONT,11),
                               insertbackground=TEAL,highlightthickness=0)
         self.entry.pack(fill='both',expand=True,padx=1,pady=1,ipadx=6)
         self.entry.bind('<Return>',lambda e:self.submit())
+        self.entry.bind('<FocusIn>',lambda e:edge.config(highlightbackground=TEAL))
+        self.entry.bind('<FocusOut>',lambda e:edge.config(highlightbackground='#BECEDB'))
         self.entry.focus_set()
         opts = tk.Frame(card,bg=WHITE)
         opts.pack(fill='x',pady=(16,0))
@@ -100,23 +108,23 @@ class Window:
         scrollbar.pack(side='right',fill='y')
         tree.configure(yscrollcommand=scrollbar.set)
         tree.pack(fill='both',expand=True)
-        self.empty = label(history,'暂无任务　·　转换后会自动保存 TXT、Markdown、SRT 和 JSON',10,MUTED)
-        tree.tag_configure('已完成',foreground=TEAL)
+        self.empty = label(history,'暂无转录任务    ·    完成后将导出 TXT、Markdown、SRT 和 JSON',10,MUTED)
+        tree.tag_configure('已完成',foreground=INK)
         tree.tag_configure('失败',foreground='#b84b39')
         tree.bind('<<TreeviewSelect>>',lambda e:self.details())
         tree.bind('<Double-1>',lambda e:self.preview())
         tree.bind('<Delete>',lambda e:self.delete_selected())
         footer = tk.Frame(body,bg=WHITE,padx=18,pady=13)
         footer.pack(fill='x',pady=(2,0))
-        self.progress = ttk.Progressbar(footer,maximum=100,style='Horizontal.TProgressbar')
-        self.progress.pack(fill='x',ipady=1)
+        self.progress = Timeline(footer,100)
+        self.progress.pack(fill='x')
         lower = tk.Frame(footer,bg=WHITE)
         lower.pack(fill='x',pady=(9,0))
         self.open = button(lower,'打开文件夹',self.folder)
         self.open.pack(side='right')
         self.action = button(lower,'暂停',self.toggle)
         self.action.pack(side='right',padx=8)
-        self.view = button(lower,'查看详情',self.preview)
+        self.view = button(lower,'查看详情',self.preview,True)
         self.view.pack(side='right')
         self.note = label(lower,'',9,MUTED,anchor='w',justify='left',wraplength=490)
         self.note.pack(side='left',fill='x',expand=True)
@@ -194,11 +202,12 @@ class Window:
         done = state=='已完成'
         for btn in (self.action,self.open,self.view):
             btn.config(state='normal' if row else 'disabled')
-        self.view.config(text='中英对照' if done else '查看详情')
+        self.view.config(text='中英对照' if done else '查看详情',bg=TEAL if done else LIGHT,fg=WHITE if done else INK,
+                         activebackground='#08675e' if done else '#d9e7f2',activeforeground=WHITE if done else INK)
         self.action.config(text={'已完成':'复制全文','已暂停':'继续','失败':'重试'}.get(state,'暂停'))
         if self.needs_install(row):
             self.action.config(text='安装并重试')
-        self.progress['value'] = row['progress'] if row else 0
+        self.progress.set(row['progress'] if row else 0)
         detail = (row['detail'] or '等待处理') if row else '本地处理，原始音视频不会上传到语音识别服务。'
         if len(selected)>1:
             detail = f'已选 {len(selected)} 项，可批量删除。单击一条记录可查看详情。'
@@ -418,7 +427,7 @@ def main():
         try:
             msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:
-            messagebox.showinfo('声笺','应用已在运行，请在任务栏中打开。')
+            messagebox.showinfo(brand.NAME,'应用已在运行，请在任务栏中打开。')
             return
         root = tk.Tk()
         Window(root)

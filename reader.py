@@ -1,4 +1,5 @@
 """Non-blocking, paragraph-aligned bilingual transcript reader."""
+import brand
 import itertools
 import os
 import queue
@@ -9,7 +10,7 @@ from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
 
-from controls import button,label,BG,WHITE,INK,FONT,MUTED,TEAL,NAVY
+from controls import Timeline,button,label,BG,WHITE,INK,FONT,MUTED,TEAL,NAVY
 import hunyuan as hy
 from lexicon import lookup, short_term, SOURCES
 from transcript import read, save, paragraphs, stamp, jump, DOUYIN, YOUTUBE
@@ -53,7 +54,7 @@ def translate_loop():
         except InterruptedError:
             pass
         except Exception as err:
-            reason = ('请先在主窗口的「安装组件」里安装或更新基础组件，再重启声笺。'
+            reason = ('请先在主窗口的「安装组件」里安装或更新基础组件，再重启 JJHora。'
                       if isinstance(err,ImportError) else str(err))
             reply.put((cancel,index,'','',reason))
         finally:
@@ -105,13 +106,14 @@ class Reader:
         self.busy_index=None
         self.closed=False
         self.win=w=tk.Toplevel(parent,bg=BG)
-        w.title(self.title+'  ·  声笺')
+        w.title(self.title+'  ·  '+brand.NAME)
         w.geometry('1010x720')
         w.minsize(905,580)
         w.protocol('WM_DELETE_WINDOW',self.close)
         head=tk.Frame(w,bg=NAVY,padx=20,pady=10)
         head.pack(fill='x')
         button(head,'打开文件夹',lambda:os.startfile(self.folder),dark=True).pack(side='right')
+        brand.logo(head,compact=True).pack(side='left',padx=(0,12))
         label(head,'对照阅读',13,WHITE,True).pack(side='left')
         label(head,'  /  '+self.title,10,'#c9daee',anchor='w').pack(side='left',fill='x',expand=True,padx=8)
         bar=tk.Frame(w,bg=WHITE,padx=18,pady=12)
@@ -142,7 +144,7 @@ class Reader:
         self.status=label(sub,'',9,TEAL,True)
         self.status.pack(side='right')
         label(sub,'点击时间回看视频  ·  双击英文单词或划选文字后按 Ctrl + T 直译',9,MUTED).pack(side='left')
-        self.progress=ttk.Progressbar(w,maximum=max(1,len(self.lines)))
+        self.progress=Timeline(w,max(1,len(self.lines)))
         self.progress.pack(fill='x',padx=20,ipady=0)
         self.panel=tk.Frame(w,bg=WHITE,padx=16,pady=10)
         row=tk.Frame(self.panel,bg=WHITE)
@@ -160,7 +162,7 @@ class Reader:
                                   spacing2=6,spacing3=5,exportselection=False,selectbackground='#bde6df',
                                   selectforeground=INK)
         area.pack(fill='both',expand=True,padx=20,pady=(8,14))
-        area.tag_configure('trans',foreground='#006d64',background='#effaf7',spacing1=5,spacing3=7)
+        area.tag_configure('trans',foreground='#006A63',background='#EFFAF8',spacing1=5,spacing3=7)
         area.tag_configure('time',foreground=MUTED,font=('Consolas',10,'bold'),spacing1=8)
         area.tag_configure('link',foreground=TEAL,font=(FONT,9,'bold'))
         area.tag_configure('quiet',foreground=MUTED,font=(FONT,10))
@@ -177,7 +179,7 @@ class Reader:
 
     def update_status(self,hint=''):
         count=sum(bool(x) for x in self.values())
-        self.progress['value']=count
+        self.progress.set(count)
         self.status.config(text=(hint+'   ' if hint else '')+f'已译 {count} / {len(self.lines)} 段')
         self.full.config(text='停止翻译' if self.batch else ('继续全文翻译' if count else '全文翻译'),
                          state='normal' if self.batch or count<len(self.lines) else 'disabled')

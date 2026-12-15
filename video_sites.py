@@ -170,7 +170,7 @@ def online(job, work, report):
         if any(term in detail for term in ('ssl', 'timed out', 'getaddrinfo', 'connection', 'resolve host')):
             msg = f'无法连接{site}，请检查当前网络能否打开该视频。'
         elif any(term in detail for term in ('cookies','sign in','403','login','private','429')):
-            msg = f'{site}未允许匿名读取，可能需要登录或验证。声笺不会读取浏览器账号。'
+            msg = f'{site}未允许匿名读取，可能需要登录或验证。JJHora 不会读取浏览器账号。'
         else:
             msg = f'{site}暂时无法获取此视频，请确认视频仍公开可播放，或更新基础组件后重试。'
         raise RuntimeError(msg + '可用「选择文件」导入有权使用的本地视频或字幕。') from err

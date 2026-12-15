@@ -41,6 +41,8 @@ def owned_files(base, folder, pattern, protected):
 
 
 def python():
+    if os.name != 'nt':
+        return sys.executable
     return str(VENV if VENV.exists() else Path(sys.executable).with_name('python.exe'))
 
 
