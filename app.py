@@ -4,33 +4,13 @@ import tkinter as tk
 import traceback
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
-from transcript import ROOT, read, paragraphs, stamp, jump
+from transcript import ROOT
 from tasks import DATA, Tasks, VENV
 
-NAVY = '#142741'
-BG = '#f1f5f9'
-TEAL = '#00796e'
-INK = '#162c43'
-MUTED = '#516780'
-WHITE = '#ffffff'
-LIGHT = '#e6eff5'
-FONT = 'Microsoft YaHei UI'
+from controls import NAVY, BG, TEAL, INK, MUTED, WHITE, LIGHT, FONT, label, button
+from reader import Reader
+
 LANG = {'自动检测':'auto', '中文':'zh', '英语':'en'}
-
-
-def label(parent, text, size=10, color=INK, bold=False, **kw):
-    return tk.Label(parent, text=text, font=(FONT,size,'bold' if bold else 'normal'),
-                    bg=parent['bg'], fg=color, **kw)
-
-
-def button(parent, text, fn, primary=False, dark=False):
-    return tk.Button(parent, text=text, command=fn, relief='flat', bd=0,
-           font=(FONT,10,'bold' if primary else 'normal'), padx=15, pady=7,
-           cursor='hand2', fg=WHITE if primary or dark else INK, disabledforeground='#91a5b8',
-           activebackground='#08675e' if primary else '#d9e7f2',
-           activeforeground=WHITE if primary else INK,
-           bg=TEAL if primary else '#284360' if dark else LIGHT)
-
 
 class Window:
     def __init__(self, root):
@@ -38,6 +18,7 @@ class Window:
         self.tasks = Tasks()
         self.files = []
         self.setup = None
+        self.readers = {}
         root.title('声笺  ·  Video to Text')
         root.geometry('1040x728')
         root.minsize(920,660)
@@ -107,7 +88,7 @@ class Window:
         self.remove = button(mid,'删除…',self.delete_selected)
         self.remove.config(fg='#ac352e',bg='#fbe7e5',activebackground='#fad4d0',pady=4)
         self.remove.pack(side='right',padx=(10,0))
-        label(mid,'双击查看详情 · Ctrl / Shift 多选',9,MUTED).pack(side='right')
+        label(mid,'双击阅读 / 翻译 · Ctrl / Shift 多选',9,MUTED).pack(side='right')
         history = tk.Frame(body,bg=WHITE)
         history.pack(fill='both',expand=True)
         self.tree = tree = ttk.Treeview(history,columns=('name','time','state','pct'),
@@ -213,7 +194,7 @@ class Window:
         done = state=='已完成'
         for btn in (self.action,self.open,self.view):
             btn.config(state='normal' if row else 'disabled')
-        self.view.config(text='阅读文本' if done else '查看详情')
+        self.view.config(text='中英对照' if done else '查看详情')
         self.action.config(text={'已完成':'复制全文','已暂停':'继续','失败':'重试'}.get(state,'暂停'))
         if self.needs_install(row):
             self.action.config(text='安装并重试')
@@ -254,6 +235,10 @@ class Window:
                 messagebox.showerror('删除未完成',f'{err}\n记录仍保留，请检查任务文件后重试。',parent=win)
                 win.destroy()
                 return
+            for key in keys:
+                reader=self.readers.pop(key,None)
+                if reader and not reader.closed:
+                    reader.close()
             win.destroy()
             self.refresh()
         accept = button(actions,'移除记录',confirm)
@@ -331,6 +316,15 @@ class Window:
         r = self.current()
         if not r:
             return
+        if r['output'] and (Path(r['output'])/'transcript.json').is_file():
+            key=r['id']
+            previous=self.readers.get(key)
+            if previous and not previous.closed:
+                previous.win.deiconify()
+                previous.win.lift()
+                return
+            self.readers[key]=Reader(self.root,r['output'],DATA/key)
+            return
         win = tk.Toplevel(self.root,bg=BG)
         win.title(r['title'])
         win.geometry('800x620')
@@ -347,29 +341,8 @@ class Window:
             area.insert('end',text)
             area.config(state='disabled')
         if r['output']:
-            folder = Path(r['output'])
-            def timeline():
-                import webbrowser
-                data = read(folder/'transcript.json')
-                rows = [(s['start'],s['end'],s['text']) for s in data['segments']]
-                url = data['url']
-                show('')
-                area.config(state='normal')
-                for a, text in paragraphs(rows):
-                    tag = 'jump'+str(a)
-                    area.insert('end',stamp(a),tag)
-                    area.tag_configure(tag,foreground=TEAL,underline=bool(url))
-                    if url.startswith('https://www.bilibili.com/video/'):
-                        area.tag_bind(tag,'<Button-1>',lambda event,t=a:webbrowser.open(jump(url,t)))
-                        area.tag_bind(tag,'<Enter>',lambda event:area.config(cursor='hand2'))
-                        area.tag_bind(tag,'<Leave>',lambda event:area.config(cursor='xterm'))
-                    area.insert('end','　'+text+'\n\n')
-                area.config(state='disabled')
-            button(bar,'时间索引',timeline).pack(side='left',padx=(12,0))
-            for suffix, name in [('txt','阅读稿'),('srt','逐句字幕')]:
-                button(bar,name,lambda s=suffix:show((folder/f'transcript.{s}').read_text(encoding='utf-8'))).pack(side='left',padx=(12,0))
-            button(bar,'打开文件夹',lambda:os.startfile(folder)).pack(side='right')
-            show((folder/'transcript.txt').read_text(encoding='utf-8'))
+            path=Path(r['output'])/'transcript.txt'
+            show(path.read_text(encoding='utf-8') if path.exists() else '导出文件已移走。请重新转录后使用翻译功能。')
         else:
             job = self.tasks.spec(r['id'])
             if not job:
@@ -426,6 +399,9 @@ class Window:
             return
         if self.tasks.active:
             self.tasks.pause(self.tasks.active)
+        for reader in self.readers.values():
+            if not reader.closed:
+                reader.close()
         self.tasks.db.close()
         self.root.destroy()
 

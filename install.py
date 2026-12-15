@@ -25,7 +25,7 @@ def install(gpu):
     if code:
         return code
     test = ('import nvidia.cublas, nvidia.cudnn' if gpu else
-            'import yt_dlp, faster_whisper, imageio_ffmpeg, numpy; print(imageio_ffmpeg.get_ffmpeg_exe())')
+            'import yt_dlp, faster_whisper, imageio_ffmpeg, numpy, onnxruntime, sentencepiece; print(imageio_ffmpeg.get_ffmpeg_exe())')
     return subprocess.call([str(PY), '-c', test], env=env)
 
 
